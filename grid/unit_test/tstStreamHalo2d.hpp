@@ -12,7 +12,7 @@
 #include <Cabana_Grid_Array.hpp>
 #include <Cabana_Grid_GlobalGrid.hpp>
 #include <Cabana_Grid_GlobalMesh.hpp>
-#include <Cabana_Grid_Halo.hpp>
+#include <Cabana_Grid_HaloBase.hpp>
 #include <Cabana_Grid_Partitioner.hpp>
 #include <Cabana_Grid_StreamHalo.hpp>
 #include <Cabana_Grid_Types.hpp>
@@ -194,9 +194,8 @@ void gatherScatterTest( const ManualBlockPartitioner<2>& partitioner,
         ArrayOp::assign( *array, 1.0, Own() );
 
         // Create a halo.
-        auto halo =
-            Experimental::createStreamHalo<Cabana::CommSpace::MpiAdvance>(
-                TEST_EXECSPACE(), NodeHaloPattern<2>(), halo_width, *array );
+        auto halo = Experimental::createStreamHalo<Cabana::StreamTriggering>(
+            TEST_EXECSPACE(), NodeHaloPattern<2>(), halo_width, *array );
 
         // Gather into the ghosts.
         halo->enqueueGather( *array );
@@ -252,10 +251,9 @@ void gatherScatterTest( const ManualBlockPartitioner<2>& partitioner,
         ArrayOp::assign( *face_j_array, 1.0, Own() );
 
         // Create a multihalo.
-        auto halo =
-            Experimental::createStreamHalo<Cabana::CommSpace::MpiAdvance>(
-                TEST_EXECSPACE(), NodeHaloPattern<2>(), halo_width, *cell_array,
-                *node_array, *face_i_array, *face_j_array );
+        auto halo = Experimental::createStreamHalo<Cabana::StreamTriggering>(
+            TEST_EXECSPACE(), NodeHaloPattern<2>(), halo_width, *cell_array,
+            *node_array, *face_i_array, *face_j_array );
 
         TEST_EXECSPACE().fence();
         // Gather into the ghosts.
@@ -365,7 +363,7 @@ void scatterReduceTest( const ReduceFunc& reduce )
     pattern.setNeighbors( neighbors );
 
     // Create a halo.
-    auto halo = Experimental::createStreamHalo<Cabana::CommSpace::MpiAdvance>(
+    auto halo = Experimental::createStreamHalo<Cabana::StreamTriggering>(
         TEST_EXECSPACE(), pattern, array_halo_width, *array );
 
     // Scatter.

@@ -20,6 +20,7 @@
 #include <Cabana_Utils.hpp>
 
 #include <Kokkos_Core.hpp>
+#include <Kokkos_Profiling_ScopedRegion.hpp>
 #include <Kokkos_ScatterView.hpp>
 
 #include <mpi.h>
@@ -33,6 +34,94 @@
 
 namespace Cabana
 {
+
+/*!
+    \brief Helper to post non-blocking receive(s) for a single neighbor,
+   handling messages larger than INT_MAX when MPI version is less than 4 and
+    large-count messages are unavailable.
+
+    \param subview The receive buffer.
+
+    \param source Who to receive from.
+
+    \param tag The MPI message tag.
+
+    \param comm The MPI Communicator.
+
+    \param requests Requests vector to append this message to.
+*/
+template <class ViewType>
+inline void cabanaIrecv( const ViewType& subview, int source, int tag,
+                         MPI_Comm comm, std::vector<MPI_Request>& requests )
+{
+    using value_type = typename ViewType::value_type;
+    std::size_t total_bytes = subview.size() * sizeof( value_type );
+
+#if MPI_VERSION >= 4
+    // MPI 4.0 supports large counts natively via MPI_Irecv_c.
+    requests.push_back( MPI_Request() );
+    MPI_Irecv_c( subview.data(), static_cast<MPI_Count>( total_bytes ),
+                 MPI_BYTE, source, tag, comm, &( requests.back() ) );
+#else
+    // Chunk into INT_MAX-sized pieces.
+    std::size_t offset = 0;
+    while ( offset < total_bytes )
+    {
+        int chunk = static_cast<int>( std::min(
+            static_cast<std::size_t>( INT_MAX ), total_bytes - offset ) );
+
+        requests.push_back( MPI_Request() );
+        MPI_Irecv( reinterpret_cast<char*>( subview.data() ) + offset, chunk,
+                   MPI_BYTE, source, tag, comm, &( requests.back() ) );
+
+        offset += static_cast<std::size_t>( chunk );
+    }
+#endif
+}
+
+/*!
+    \brief Helper to post non-blocking sends(s) for a single neighbor, handling
+    messages larger than INT_MAX when MPI version is less than 4 and
+    large-count messages are unavailable.
+
+    \param subview The send buffer.
+
+    \param dest Who to send from.
+
+    \param tag The MPI message tag.
+
+    \param comm The MPI Communicator.
+
+    \param requests Requests vector to append this message to.
+*/
+template <class ViewType>
+inline void cabanaIsend( const ViewType& subview, int dest, int tag,
+                         MPI_Comm comm, std::vector<MPI_Request>& requests )
+{
+    using value_type = typename ViewType::value_type;
+    std::size_t total_bytes = subview.size() * sizeof( value_type );
+
+#if MPI_VERSION >= 4
+    // MPI 4.0 supports large counts natively via MPI_Isend_c.
+    requests.push_back( MPI_Request() );
+    MPI_Isend_c( subview.data(), static_cast<MPI_Count>( total_bytes ),
+                 MPI_BYTE, dest, tag, comm, &( requests.back() ) );
+#else
+    // Chunk into INT_MAX-sized pieces.
+    std::size_t offset = 0;
+    while ( offset < total_bytes )
+    {
+        int chunk = static_cast<int>( std::min(
+            static_cast<std::size_t>( INT_MAX ), total_bytes - offset ) );
+
+        requests.push_back( MPI_Request() );
+        MPI_Isend( reinterpret_cast<const char*>( subview.data() ) + offset,
+                   chunk, MPI_BYTE, dest, tag, comm, &( requests.back() ) );
+
+        offset += static_cast<std::size_t>( chunk );
+    }
+#endif
+}
 
 //---------------------------------------------------------------------------//
 /*!
@@ -147,43 +236,62 @@ class CommunicationPlan<MemorySpace, Mpi>
         // Get the export counts.
         for ( int n = 0; n < num_n; ++n )
             this->_num_export[n] = neighbor_counts_host( this->_neighbors[n] );
+        Kokkos::Profiling::pushRegion( "createWithTopology MPI sends" );
+        // code you want to profile
 
-        // Post receives for the number of imports we will get.
         std::vector<MPI_Request> requests;
-        requests.reserve( num_n );
+        requests.reserve( 2 * num_n );
+
+        // Post non-blocking receives
         for ( int n = 0; n < num_n; ++n )
+        {
             if ( my_rank != this->_neighbors[n] )
             {
-                requests.push_back( MPI_Request() );
+                requests.emplace_back();
+
                 MPI_Irecv( &this->_num_import[n], 1, MPI_UNSIGNED_LONG,
                            this->_neighbors[n], mpi_tag, this->comm(),
-                           &( requests.back() ) );
+                           &requests.back() );
             }
             else
+            {
                 this->_num_import[n] = this->_num_export[n];
+            }
+        }
 
-        // Send the number of exports to each of our neighbors.
+        // Post non-blocking sends
         for ( int n = 0; n < num_n; ++n )
+        {
             if ( my_rank != this->_neighbors[n] )
-                MPI_Send( &this->_num_export[n], 1, MPI_UNSIGNED_LONG,
-                          this->_neighbors[n], mpi_tag, this->comm() );
+            {
+                requests.emplace_back();
 
-        // Wait on receives.
+                MPI_Isend( &this->_num_export[n], 1, MPI_UNSIGNED_LONG,
+                           this->_neighbors[n], mpi_tag, this->comm(),
+                           &requests.back() );
+            }
+        }
+        // Wait on all communication (recv + send)
         std::vector<MPI_Status> status( requests.size() );
-        const int ec =
-            MPI_Waitall( requests.size(), requests.data(), status.data() );
+
+        int ec = MPI_Waitall( requests.size(), requests.data(), status.data() );
         if ( MPI_SUCCESS != ec )
+        {
             throw std::logic_error(
                 "Cabana::CommunicationPlan::createFromExportsAndTopology: "
                 "Failed MPI Communication" );
-
-        // Get the total number of imports/exports.
+        }
+        Kokkos::Profiling::popRegion();
+        Kokkos::Profiling::pushRegion(
+            "createWithTopology  total_num_export and total_num_import" );
         this->_total_num_export =
             std::accumulate( this->_num_export.begin(), this->_num_export.end(),
                              std::size_t{ 0u } );
         this->_total_num_import =
             std::accumulate( this->_num_import.begin(), this->_num_import.end(),
                              std::size_t{ 0u } );
+        Kokkos::Profiling::popRegion();
+        // Get the total number of imports/exports.
 
         // No barrier is needed because all ranks know who they are receiving
         // and sending to.
@@ -536,7 +644,7 @@ class CommunicationPlan<MemorySpace, Mpi>
             this->_num_import[n] = neighbor_counts_host( this->_neighbors[n] );
 
         // Post receives to get the number of indices I will send to each rank.
-        // Post that many wildcard recieves to get the number of indices I will
+        // Post that many wildcard receives to get the number of indices I will
         // send to each rank
         std::vector<MPI_Request> requests;
         requests.reserve( num_n * 2 );
@@ -729,6 +837,8 @@ class CommunicationPlan<MemorySpace, Mpi>
                       Kokkos::View<int*, typename RankViewType::memory_space>,
                       Kokkos::View<int*, typename IdViewType::memory_space>>
     {
+        Kokkos::Profiling::ScopedRegion region( "createWithoutTopology (MPI)" );
+
         static_assert( is_accessible_from<memory_space, ExecutionSpace>{}, "" );
 
         if ( element_import_ids.size() != element_import_ranks.size() )

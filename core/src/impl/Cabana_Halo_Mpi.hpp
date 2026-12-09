@@ -52,6 +52,28 @@ Gather<HaloType, AoSoAType,
     auto recv_buffer = this->getReceiveBuffer();
     auto aosoa = this->getData();
 
+    // The halo has it's own communication space so choose any mpi tag.
+    const int mpi_tag = 2345;
+
+    // Post non-blocking receives first so they are available while the send
+    // buffer is packed below.
+    int num_n = _comm_plan.numNeighbor();
+    std::vector<MPI_Request> requests;
+    requests.reserve( num_n * 2 );
+    std::pair<std::size_t, std::size_t> recv_range = { 0, 0 };
+    for ( int n = 0; n < num_n; ++n )
+    {
+        recv_range.second = recv_range.first + _comm_plan.numImport( n );
+
+        auto recv_subview = Kokkos::subview( recv_buffer, recv_range );
+
+        if ( recv_subview.size() > 0 )
+            cabanaIrecv( recv_subview, _comm_plan.neighborRank( n ), mpi_tag,
+                         _comm_plan.comm(), requests );
+
+        recv_range.first = recv_range.second;
+    }
+
     // Get the steering vector for the sends.
     auto steering = _comm_plan.getExportSteering();
     // Gather from the local data into a tuple-contiguous send buffer.
@@ -64,28 +86,7 @@ Gather<HaloType, AoSoAType,
                           gather_send_buffer_func );
     Kokkos::fence();
 
-    // The halo has it's own communication space so choose any mpi tag.
-    const int mpi_tag = 2345;
-
-    // Post non-blocking receives.
-    int num_n = _comm_plan.numNeighbor();
-    std::vector<MPI_Request> requests( num_n );
-    std::pair<std::size_t, std::size_t> recv_range = { 0, 0 };
-    for ( int n = 0; n < num_n; ++n )
-    {
-        recv_range.second = recv_range.first + _comm_plan.numImport( n );
-
-        auto recv_subview = Kokkos::subview( recv_buffer, recv_range );
-
-        MPI_Irecv( recv_subview.data(),
-                   recv_subview.size() * sizeof( data_type ), MPI_BYTE,
-                   _comm_plan.neighborRank( n ), mpi_tag, _comm_plan.comm(),
-                   &( requests[n] ) );
-
-        recv_range.first = recv_range.second;
-    }
-
-    // Do blocking sends.
+    // Post non-blocking sends.
     std::pair<std::size_t, std::size_t> send_range = { 0, 0 };
     for ( int n = 0; n < num_n; ++n )
     {
@@ -93,20 +94,22 @@ Gather<HaloType, AoSoAType,
 
         auto send_subview = Kokkos::subview( send_buffer, send_range );
 
-        MPI_Send( send_subview.data(),
-                  send_subview.size() * sizeof( data_type ), MPI_BYTE,
-                  _comm_plan.neighborRank( n ), mpi_tag, _comm_plan.comm() );
+        if ( send_subview.size() > 0 )
+            cabanaIsend( send_subview, _comm_plan.neighborRank( n ), mpi_tag,
+                         _comm_plan.comm(), requests );
 
         send_range.first = send_range.second;
     }
 
-    // Wait on non-blocking receives.
-    std::vector<MPI_Status> status( num_n );
+    // Wait on all non-blocking communication.
+    std::vector<MPI_Status> status( requests.size() );
     const int ec =
         MPI_Waitall( requests.size(), requests.data(), status.data() );
     if ( MPI_SUCCESS != ec )
         throw std::logic_error(
             "Cabana::Gather::apply: Failed MPI Communication" );
+
+    Kokkos::Profiling::pushRegion( "Cabana::gather::extract_recv_buffer" );
 
     // Extract the receive buffer into the ghosted elements.
     std::size_t num_local = _comm_plan.numLocal();
@@ -120,8 +123,10 @@ Gather<HaloType, AoSoAType,
                           recv_policy, extract_recv_buffer_func );
     Kokkos::fence();
 
+    Kokkos::Profiling::popRegion();
+
     // Barrier before completing to ensure synchronization.
-    MPI_Barrier( _comm_plan.comm() );
+    // MPI_Barrier( _comm_plan.comm() );
 }
 
 /*!
@@ -172,7 +177,8 @@ Gather<HaloType, SliceType,
 
     // Post non-blocking receives.
     int num_n = _comm_plan.numNeighbor();
-    std::vector<MPI_Request> requests( num_n );
+    std::vector<MPI_Request> requests;
+    requests.reserve( num_n * 2 );
     std::pair<std::size_t, std::size_t> recv_range = { 0, 0 };
     for ( int n = 0; n < num_n; ++n )
     {
@@ -181,15 +187,14 @@ Gather<HaloType, SliceType,
         auto recv_subview =
             Kokkos::subview( recv_buffer, recv_range, Kokkos::ALL );
 
-        MPI_Irecv( recv_subview.data(),
-                   recv_subview.size() * sizeof( data_type ), MPI_BYTE,
-                   _comm_plan.neighborRank( n ), mpi_tag, _comm_plan.comm(),
-                   &( requests[n] ) );
+        if ( recv_subview.size() > 0 )
+            cabanaIrecv( recv_subview, _comm_plan.neighborRank( n ), mpi_tag,
+                         _comm_plan.comm(), requests );
 
         recv_range.first = recv_range.second;
     }
 
-    // Do blocking sends.
+    // Post non-blocking sends.
     std::pair<std::size_t, std::size_t> send_range = { 0, 0 };
     for ( int n = 0; n < num_n; ++n )
     {
@@ -198,15 +203,15 @@ Gather<HaloType, SliceType,
         auto send_subview =
             Kokkos::subview( send_buffer, send_range, Kokkos::ALL );
 
-        MPI_Send( send_subview.data(),
-                  send_subview.size() * sizeof( data_type ), MPI_BYTE,
-                  _comm_plan.neighborRank( n ), mpi_tag, _comm_plan.comm() );
+        if ( send_subview.size() > 0 )
+            cabanaIsend( send_subview, _comm_plan.neighborRank( n ), mpi_tag,
+                         _comm_plan.comm(), requests );
 
         send_range.first = send_range.second;
     }
 
-    // Wait on non-blocking receives.
-    std::vector<MPI_Status> status( num_n );
+    // Wait on all non-blocking communication.
+    std::vector<MPI_Status> status( requests.size() );
     const int ec =
         MPI_Waitall( requests.size(), requests.data(), status.data() );
     if ( MPI_SUCCESS != ec )
@@ -231,7 +236,7 @@ Gather<HaloType, SliceType,
     Kokkos::fence();
 
     // Barrier before completing to ensure synchronization.
-    MPI_Barrier( _comm_plan.comm() );
+    // MPI_Barrier( _comm_plan.comm() );
 }
 
 /**********
@@ -286,7 +291,8 @@ Scatter<HaloType, SliceType>::applyImpl( ExecutionSpace, CommSpaceType )
 
     // Post non-blocking receives.
     int num_n = _comm_plan.numNeighbor();
-    std::vector<MPI_Request> requests( num_n );
+    std::vector<MPI_Request> requests;
+    requests.reserve( num_n * 2 );
     std::pair<std::size_t, std::size_t> recv_range = { 0, 0 };
     for ( int n = 0; n < num_n; ++n )
     {
@@ -295,15 +301,14 @@ Scatter<HaloType, SliceType>::applyImpl( ExecutionSpace, CommSpaceType )
         auto recv_subview =
             Kokkos::subview( recv_buffer, recv_range, Kokkos::ALL );
 
-        MPI_Irecv( recv_subview.data(),
-                   recv_subview.size() * sizeof( data_type ), MPI_BYTE,
-                   _comm_plan.neighborRank( n ), mpi_tag, _comm_plan.comm(),
-                   &( requests[n] ) );
+        if ( recv_subview.size() > 0 )
+            cabanaIrecv( recv_subview, _comm_plan.neighborRank( n ), mpi_tag,
+                         _comm_plan.comm(), requests );
 
         recv_range.first = recv_range.second;
     }
 
-    // Do blocking sends.
+    // Post non-blocking sends.
     std::pair<std::size_t, std::size_t> send_range = { 0, 0 };
     for ( int n = 0; n < num_n; ++n )
     {
@@ -312,15 +317,15 @@ Scatter<HaloType, SliceType>::applyImpl( ExecutionSpace, CommSpaceType )
         auto send_subview =
             Kokkos::subview( send_buffer, send_range, Kokkos::ALL );
 
-        MPI_Send( send_subview.data(),
-                  send_subview.size() * sizeof( data_type ), MPI_BYTE,
-                  _comm_plan.neighborRank( n ), mpi_tag, _comm_plan.comm() );
+        if ( send_subview.size() > 0 )
+            cabanaIsend( send_subview, _comm_plan.neighborRank( n ), mpi_tag,
+                         _comm_plan.comm(), requests );
 
         send_range.first = send_range.second;
     }
 
-    // Wait on non-blocking receives.
-    std::vector<MPI_Status> status( num_n );
+    // Wait on all non-blocking communication.
+    std::vector<MPI_Status> status( requests.size() );
     const int ec =
         MPI_Waitall( requests.size(), requests.data(), status.data() );
     if ( MPI_SUCCESS != ec )
@@ -347,7 +352,7 @@ Scatter<HaloType, SliceType>::applyImpl( ExecutionSpace, CommSpaceType )
     Kokkos::fence();
 
     // Barrier before completing to ensure synchronization.
-    MPI_Barrier( _comm_plan.comm() );
+    // MPI_Barrier( _comm_plan.comm() );
 }
 
 } // end namespace Cabana

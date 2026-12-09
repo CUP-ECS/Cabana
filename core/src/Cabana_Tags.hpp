@@ -28,6 +28,23 @@ struct Mpi
 {
 };
 
+/*!
+    \brief LocalityAware comm tag.
+*/
+struct LocalityAware
+{
+};
+
+//---------------------------------------------------------------------------//
+// Stream halo backend types (Cabana::Mpi is the default).
+//---------------------------------------------------------------------------//
+/*!
+    \brief MPI Advance stream-triggering backend tag.
+*/
+struct StreamTriggering
+{
+};
+
 //---------------------------------------------------------------------------//
 // Communication driver construction type tags.
 //---------------------------------------------------------------------------//

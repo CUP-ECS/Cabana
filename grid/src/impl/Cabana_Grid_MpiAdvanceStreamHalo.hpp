@@ -19,7 +19,7 @@
 #include <Cabana_Grid_Array.hpp>
 #include <Cabana_Grid_IndexSpace.hpp>
 #include <Cabana_ParameterPack.hpp>
-#include <Cabana_Types.hpp>
+#include <Cabana_Tags.hpp>
 
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Profiling_ScopedRegion.hpp>
@@ -43,7 +43,7 @@ namespace Experimental
 {
 
 template <class ExecutionSpace, class MemorySpace>
-class StreamHalo<ExecutionSpace, MemorySpace, Cabana::CommSpace::MpiAdvance>
+class StreamHalo<ExecutionSpace, MemorySpace, Cabana::StreamTriggering>
     : public StreamHaloBase<ExecutionSpace, MemorySpace>
 {
     using execution_space = ExecutionSpace;
@@ -123,7 +123,7 @@ class StreamHalo<ExecutionSpace, MemorySpace, Cabana::CommSpace::MpiAdvance>
     void enqueueGather( const ArrayTypes&... arrays )
     {
         Kokkos::Profiling::ScopedRegion region(
-            "Cabana::Grid::StreamHalo<Commspace::MpiAdvance>::gather" );
+            "Cabana::Grid::StreamHalo<StreamTriggering>::gather" );
         // Get the number of neighbors. Return if we have none.
         int num_n = halo_type::_neighbor_ranks.size();
         if ( 0 == num_n )
@@ -166,7 +166,7 @@ class StreamHalo<ExecutionSpace, MemorySpace, Cabana::CommSpace::MpiAdvance>
                          const ArrayTypes&... arrays )
     {
         Kokkos::Profiling::ScopedRegion region(
-            "Cabana::Grid::StreamHalo<Commspace::MpiAdvance>::scatter" );
+            "Cabana::Grid::StreamHalo<StreamTriggering>::scatter" );
 
         // Get the number of neighbors. Return if we have none.
         int num_n = halo_type::_neighbor_ranks.size();
@@ -424,7 +424,7 @@ class StreamHalo<ExecutionSpace, MemorySpace, Cabana::CommSpace::MpiAdvance>
     // For each neighbor, send/receive buffers for data we ghost.
     std::array<std::vector<Kokkos::View<char*, memory_space>>, 2>
         _stream_ghosted_buffers;
-}; // StreamHalo<Commspace::MpiAdvance>
+}; // StreamHalo<StreamTriggering>
 
 } // namespace Experimental
 } // namespace Grid

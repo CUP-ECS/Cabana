@@ -19,8 +19,9 @@
 #include <Cabana_Grid_Config.hpp>
 
 #include <Cabana_Grid_Array.hpp>
+#include <Cabana_Grid_HaloBase.hpp>
 #include <Cabana_Grid_IndexSpace.hpp>
-#include <Cabana_Types.hpp>
+#include <Cabana_Tags.hpp>
 
 #include <Cabana_ParameterPack.hpp>
 
@@ -158,7 +159,7 @@ class StreamHaloBase : public Cabana::Grid::Halo<MemorySpace>
 };
 
 template <class ExecutionSpace, class MemorySpace,
-          class CommSpace = Cabana::CommSpace::Mpi>
+          class CommSpace = Cabana::Mpi>
 class StreamHalo;
 
 } // namespace Experimental
