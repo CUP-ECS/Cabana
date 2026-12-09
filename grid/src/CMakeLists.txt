@@ -55,11 +55,6 @@ if(Cabana_BUILD_STREAM_HALO)
       impl/Cabana_Grid_MpiStreamHalo.hpp
     )
   endif()
-  if(Cabana_ENABLE_MPICH)
-    list(APPEND HEADERS_IMPL
-      impl/Cabana_Grid_MpichStreamHalo.hpp
-      )
-  endif()
   if(Cabana_ENABLE_STREAM-TRIGGERING)
     list(APPEND HEADERS_IMPL
       impl/Cabana_Grid_MpiAdvanceStreamHalo.hpp

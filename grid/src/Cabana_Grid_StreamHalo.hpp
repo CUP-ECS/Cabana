@@ -170,16 +170,6 @@ class StreamHalo;
 #include <impl/Cabana_Grid_MpiStreamHalo.hpp>
 #endif
 
-#ifdef Cabana_ENABLE_MPICH
-#include <impl/Cabana_Grid_MpichStreamHalo.hpp>
-#endif // MPICH
-
-#ifdef Cabana_ENABLE_CRAYMPI
-// No Cray MPI StreamHalo implementation exists yet
-// (impl/Cabana_Grid_CrayMpiStreamHalo.hpp was never added).
-#error "Cabana_ENABLE_CRAYMPI is ON, but there is no Cray MPI StreamHalo implementation yet"
-#endif // CRAY_MPI
-
 #ifdef Cabana_ENABLE_STREAM_TRIGGERING
 #include <impl/Cabana_Grid_MpiAdvanceStreamHalo.hpp>
 #endif // MPIADVANCE

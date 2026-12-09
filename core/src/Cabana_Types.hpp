@@ -35,20 +35,6 @@ struct Mpi
 };
 
 /*!
-    \brief MPICH comm tag.
-*/
-struct Mpich
-{
-};
-
-/*!
-    \brief Cray MPI comm tag.
-*/
-struct CrayMpi
-{
-};
-
-/*!
     \brief MPI Advance comm tag.
 */
 struct MpiAdvance
